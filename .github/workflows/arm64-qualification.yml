@@ -1,0 +1,25 @@
+name: Exact candidate native ARM64 qualification
+on:
+  push:
+    branches: [qualify/redis-runtime-v1-arm64]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: json-api-arm64-candidate
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: [node, python, dashboard]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and qualify exact ARM64 context
+        run: bash qualification/run.sh "${{ matrix.target }}"

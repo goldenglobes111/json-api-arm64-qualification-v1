@@ -1,0 +1,38 @@
+# Choose ONE of the two options below (uncomment the one you want):
+#
+# Option A — pull pre-built image from GitHub Packages (no local build):
+#   image: ghcr.io/dangkhoa2016/json-api-server-with-dashboard-ui:latest
+#
+# Option B — build from local source (for development / custom builds):
+#   build: .
+#
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - APP_SECRET=${APP_SECRET:?APP_SECRET is required}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS is required}
+      - NODE_ENV=production
+      - PORT=3000
+      - DEBUG_SQL=false
+      - RATE_LIMIT_ENABLED=true
+      - RATE_LIMIT_MAX_REQUESTS=100
+      - RATE_LIMIT_WINDOW_MS=60000
+      - REDIS_ENABLED=${REDIS_ENABLED:-true}
+      - SKIP_SEED=${SKIP_SEED:-false}
+      - SEED_DATA_ON_STARTUP=${SEED_DATA_ON_STARTUP:-false}
+      - SEED_API_BASE_URL=${SEED_API_BASE_URL:-https://jsonplaceholder.typicode.com}
+      - HEADER_ADMIN_AUTHENTICATION=${HEADER_ADMIN_AUTHENTICATION:-X-Dashboard-Session}
+      - DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE:-10}
+      - MAX_PAGE_SIZE=${MAX_PAGE_SIZE:-100}
+      - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-127.0.0.1,::1}
+    volumes:
+      - app-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  app-data:

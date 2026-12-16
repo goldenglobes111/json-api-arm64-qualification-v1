@@ -1,0 +1,49 @@
+{
+  "name": "json-api-server",
+  "version": "1.0.0",
+  "description": "JSONPlaceholder-compatible REST API — Node.js built-ins only, SQLite + Redis",
+  "main": "bin/start.js",
+  "author": {
+    "email": "i.am@dangkhoa.dev",
+    "name": "Dang Khoa",
+    "url": "https://dangkhoa.dev"
+  },
+  "scripts": {
+    "db:migrate": "node src/db/migrate.js",
+    "db:seed": "node src/db/seed.js",
+    "db:seed-settings": "node src/db/seed-settings.js",
+    "db:setup": "npm run db:migrate && npm run db:seed && npm run db:seed-settings",
+    "start": "node bin/start.js",
+    "prod": "NODE_ENV=production-local node bin/start.js",
+    "dev": "node --watch bin/start.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{js,cjs,mjs}\"",
+    "format:check": "prettier --check \"**/*.{js,cjs,mjs}\""
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "keywords": [
+    "rest",
+    "api",
+    "sqlite",
+    "redis",
+    "jsonplaceholder"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "9.39.4",
+    "@vitest/coverage-v8": "^4.1.9",
+    "dotenv": "^18.0.10",
+    "eslint": "9.39.4",
+    "globals": "16.5.0",
+    "prettier": "3.9.6",
+    "vitest": "^4.1.9"
+  },
+  "dependencies": {
+    "argon2": "^0.45.2"
+  }
+}

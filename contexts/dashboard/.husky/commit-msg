@@ -1,0 +1,6 @@
+if git rev-parse --quiet --verify MERGE_HEAD >/dev/null; then
+  exit 0
+fi
+
+git stripspace --strip-comments < "$1" | node scripts/check-commit-message.mjs /dev/stdin &&
+  yarn commitlint --edit "$1"

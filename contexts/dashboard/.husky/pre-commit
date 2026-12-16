@@ -1,0 +1,5 @@
+yarn check
+npx lint-staged
+
+# Check commit size
+./scripts/check-commit-size.sh

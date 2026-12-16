@@ -1,0 +1,203 @@
+name: Publish Docker images
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_TITLE: Python JSON API Server
+  IMAGE_DESCRIPTION: JSONPlaceholder-compatible REST API with FastAPI and SQLite
+  IMAGE_VERSION: 1.0.0
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    concurrency:
+      group: publish-docker-images
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Resolve image and revision
+        id: release
+        shell: bash
+        run: |
+          sha="$(git rev-parse HEAD)"
+          current_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          if [[ "$sha" != "$current_main" ]]; then
+            echo "Skipping ${sha} because main now points to ${current_main}."
+            exit 0
+          fi
+
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${sha:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        if: steps.release.outputs.image != ''
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        if: steps.release.outputs.image != ''
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        if: steps.release.outputs.image != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the multi-platform image
+        if: steps.release.outputs.image != ''
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.release.outputs.image }}:latest
+            ${{ steps.release.outputs.image }}:v1
+            ${{ steps.release.outputs.image }}:latest-${{ steps.release.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.title=${{ env.IMAGE_TITLE }}
+            org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+            org.opencontainers.image.revision=${{ steps.release.outputs.sha }}
+          annotations: |
+            index:org.opencontainers.image.title=${{ env.IMAGE_TITLE }}
+            index:org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.licenses=MIT
+            index:org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+            index:org.opencontainers.image.revision=${{ steps.release.outputs.sha }}
+            manifest[linux/amd64]:org.opencontainers.image.title=${{ env.IMAGE_TITLE }} - linux/amd64
+            manifest[linux/amd64]:org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }} Platform: linux/amd64.
+            manifest[linux/amd64]:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest[linux/amd64]:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest[linux/amd64]:org.opencontainers.image.licenses=MIT
+            manifest[linux/amd64]:org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+            manifest[linux/amd64]:org.opencontainers.image.revision=${{ steps.release.outputs.sha }}
+            manifest[linux/arm64]:org.opencontainers.image.title=${{ env.IMAGE_TITLE }} - linux/arm64
+            manifest[linux/arm64]:org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }} Platform: linux/arm64.
+            manifest[linux/arm64]:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest[linux/arm64]:org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            manifest[linux/arm64]:org.opencontainers.image.licenses=MIT
+            manifest[linux/arm64]:org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+            manifest[linux/arm64]:org.opencontainers.image.revision=${{ steps.release.outputs.sha }}
+          provenance: mode=max
+
+      - name: Create and verify image aliases
+        if: steps.release.outputs.image != ''
+        shell: bash
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          SOURCE_SHA: ${{ steps.release.outputs.sha }}
+          SHORT_SHA: ${{ steps.release.outputs.short_sha }}
+          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -Eeuo pipefail
+          inspect() {
+            local attempt output
+            for attempt in {1..10}; do
+              if output="$(docker buildx imagetools inspect "$@" 2>/tmp/imagetools-verify.err)"; then
+                printf '%s' "$output"
+                return 0
+              fi
+              sleep 3
+            done
+            cat /tmp/imagetools-verify.err >&2
+            return 1
+          }
+
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          metadata() {
+            jq -cn --arg title "$1" --arg description "$2" \
+              --arg source "$source_url" --arg version "$IMAGE_VERSION" \
+              --arg revision "$SOURCE_SHA" '{
+                "org.opencontainers.image.title": $title,
+                "org.opencontainers.image.description": $description,
+                "org.opencontainers.image.source": $source,
+                "org.opencontainers.image.url": $source,
+                "org.opencontainers.image.licenses": "MIT",
+                "org.opencontainers.image.version": $version,
+                "org.opencontainers.image.revision": $revision
+              }'
+          }
+
+          index="$(inspect "$IMAGE@$INDEX_DIGEST" --raw)"
+          expected="$(metadata "$IMAGE_TITLE" "$IMAGE_DESCRIPTION")"
+          jq -e --argjson expected "$expected" '.annotations | with_entries(select(.key as $key | $expected | has($key))) == $expected' <<< "$index"
+          declare -A platform_digests
+          for arch in amd64 arm64; do
+            digest="$(jq -er --arg arch "$arch" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+              | if length == 1 then .[0].digest else error("Expected one runnable manifest") end
+            ' <<< "$index")"
+            platform_digests[$arch]="$digest"
+          done
+          jq -e --arg amd64 "${platform_digests[amd64]}" --arg arm64 "${platform_digests[arm64]}" '
+            [.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")
+              | .annotations["vnd.docker.reference.digest"]] | sort == ([$amd64,$arm64] | sort)
+          ' <<< "$index"
+
+          # Verify the immutable children before creating direct architecture tags.
+          for arch in amd64 arm64; do
+            digest="${platform_digests[$arch]}"
+            ref="$IMAGE@$digest"
+            raw="$(inspect "$ref" --raw)"
+            platform_metadata="$(metadata "$IMAGE_TITLE - linux/$arch" "$IMAGE_DESCRIPTION Platform: linux/$arch.")"
+            jq -e --argjson expected "$platform_metadata" '
+              (.mediaType == "application/vnd.oci.image.manifest.v1+json"
+                or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
+              and (.annotations | with_entries(select(.key as $key | $expected | has($key))) == $expected)
+            ' <<< "$raw"
+            inspect "$ref" --format '{{json .Image}}' |
+              jq -e --arg arch "$arch" --argjson expected "$expected" '
+                .os == "linux" and .architecture == $arch and (.config.Labels | with_entries(select(.key as $key | $expected | has($key))) == $expected)
+              '
+          done
+
+          current_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          [[ "$SOURCE_SHA" == "$current_main" ]]
+          for arch in amd64 arm64; do
+            docker buildx imagetools create --prefer-index=false \
+              --tag "$IMAGE:latest-$arch" "$IMAGE@${platform_digests[$arch]}"
+          done
+
+          verify_digest() {
+            local ref="$1" expected_digest="$2" actual_digest
+            actual_digest="$(inspect "$ref" --format '{{json .Manifest}}' | jq -er '.digest')"
+            [[ "$actual_digest" == "$expected_digest" ]]
+            echo "$ref -> $actual_digest"
+          }
+          for tag in latest v1 "latest-$SHORT_SHA"; do
+            verify_digest "$IMAGE:$tag" "$INDEX_DIGEST"
+          done
+          for arch in amd64 arm64; do
+            verify_digest "$IMAGE:latest-$arch" "${platform_digests[$arch]}"
+          done
