@@ -33,7 +33,7 @@ port=7860
 args=(--network none --name "$container" -e SEED_DATA_ON_STARTUP=false -e RATE_LIMIT_ENABLED=true -e LOCAL_REDIS_ENABLED=true)
 if [ "$name" = python ]; then port=3000; fi
 if [ "$name" = dashboard ]; then
-  args+=(-e REDIS_ENABLED=true -e APP_SECRET="$(openssl rand -hex 32)" -e ADMIN_PASSWORD="$(openssl rand -hex 24)")
+  args+=(-e REDIS_ENABLED=true -e CORS_ORIGINS=http://localhost:7860 -e APP_SECRET="$(openssl rand -hex 32)" -e ADMIN_PASSWORD="$(openssl rand -hex 24)")
 fi
 docker run -d "${args[@]}" "$image" >/dev/null
 test "$(docker inspect "$container" --format '{{.HostConfig.NetworkMode}}')" = none
@@ -47,9 +47,17 @@ request(){
     docker exec -i "$container" node --input-type=module - "$1" "$port" < "$root/qualification/request.mjs"
   fi
 }
+counter_key=rl:127.0.0.1
+check_counter(){
+  test "$(docker exec "$container" redis-cli ping)" = PONG
+  count=$(docker exec "$container" redis-cli --raw GET "$counter_key")
+  ttl=$(docker exec "$container" redis-cli TTL "$counter_key")
+  test "$count" = 2
+  test "$ttl" -gt 0 && test "$ttl" -le 60 || return 1
+  echo REAL_LIMITER_KEY_TTL_PASS "$name" "$1" count="$count" ttl="$ttl"
+}
 request create
-test "$(docker exec "$container" redis-cli ping)" = PONG
-test "$(docker exec "$container" redis-cli DBSIZE)" -gt 0
+check_counter create
 test "$(docker exec "$container" redis-cli SET arm64:qualification:ephemeral 1)" = OK
 echo REAL_REDIS_PING_AND_COUNTER_PASS
 docker stop -t 15 "$container" >/dev/null
@@ -57,8 +65,19 @@ test "$(docker inspect "$container" --format '{{.State.OOMKilled}}')" = false
 exitcode=$(docker inspect "$container" --format '{{.State.ExitCode}}')
 case "$exitcode" in 0|143) ;; *) exit 1;; esac
 docker start "$container" >/dev/null
+ready=false
+for ((i=0;i<45;i++)); do
+  if [ "$(docker exec "$container" redis-cli ping 2>/dev/null || true)" = PONG ]; then
+    ready=true
+    break
+  fi
+  sleep 1
+done
+test "$ready" = true
+test "$(docker exec "$container" redis-cli EXISTS "$counter_key" arm64:qualification:ephemeral)" = 0
+echo REAL_LIMITER_COUNTER_RESET_PASS "$name"
 request read
-test "$(docker exec "$container" redis-cli EXISTS arm64:qualification:ephemeral)" = 0
+check_counter read
 echo RESTART_DB_PERSISTENCE_AND_EPHEMERAL_REDIS_PASS
 docker stop -t 15 "$container" >/dev/null
 test "$(docker inspect "$container" --format '{{.State.OOMKilled}}')" = false

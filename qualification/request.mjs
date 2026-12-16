@@ -16,6 +16,17 @@ const a = await fetch(base + (phase === 'create' ? '/api/users' : '/api/users/1'
 const data = await a.json();
 if (a.status !== (phase === 'create' ? 201 : 200) || data.id !== 1 || data.name !== name || a.headers.get('X-RateLimit-Store') !== 'redis') throw Error('CRUD/Redis header contract failed');
 const b = await fetch(base + '/api/users/1');
-const remaining = a.headers.get('X-RateLimit-Remaining'), next = b.headers.get('X-RateLimit-Remaining');
-if (b.status !== 200 || b.headers.get('X-RateLimit-Store') !== 'redis' || remaining === null || next === null || Number(next) !== Number(remaining)-1) throw Error('Redis limit accounting failed');
-console.log('HTTP_REDIS_' + phase.toUpperCase() + '_PASS', a.status, data.id, remaining, next);
+const accounting = response => {
+  const limit = response.headers.get('X-RateLimit-Limit');
+  const remaining = response.headers.get('X-RateLimit-Remaining');
+  if (limit === null || remaining === null || !/^\d+$/.test(limit) || !/^\d+$/.test(remaining)) throw Error('Missing or invalid Redis accounting headers');
+  return { limit: Number(limit), remaining: Number(remaining), count: Number(limit) - Number(remaining) };
+};
+const first = accounting(a), second = accounting(b);
+const expectedFirstLimit = phase === 'create' ? 50 : 100;
+if (b.status !== 200 || b.headers.get('X-RateLimit-Store') !== 'redis' ||
+    first.limit !== expectedFirstLimit || second.limit !== 100 ||
+    first.count !== 1 || second.count !== first.count + 1) {
+  throw Error('Redis limit accounting failed: ' + JSON.stringify({phase, first, second}));
+}
+console.log('HTTP_REDIS_' + phase.toUpperCase() + '_PASS', a.status, data.id, JSON.stringify({first, second}));

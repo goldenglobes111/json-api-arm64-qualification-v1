@@ -19,10 +19,14 @@ with urllib.request.urlopen(req, timeout=5) as res:
     assert res.status==(201 if phase=="create" else 200)
     assert data["id"]==1 and data["name"]==name
     assert res.headers["X-RateLimit-Store"]=="redis"
+    limit=int(res.headers["X-RateLimit-Limit"])
     remaining=int(res.headers["X-RateLimit-Remaining"])
     status=res.status
 with urllib.request.urlopen(base+"/api/users/1",timeout=5) as res:
     assert res.status==200 and res.headers["X-RateLimit-Store"]=="redis"
+    next_limit=int(res.headers["X-RateLimit-Limit"])
     next_remaining=int(res.headers["X-RateLimit-Remaining"])
-    assert next_remaining==remaining-1
-print("HTTP_REDIS_"+phase.upper()+"_PASS",status,data["id"],remaining,next_remaining)
+    first_count, next_count = limit-remaining, next_limit-next_remaining
+    assert limit==(50 if phase=="create" else 100) and next_limit==100, (phase,limit,next_limit)
+    assert first_count==1 and next_count==first_count+1, (phase,limit,remaining,next_limit,next_remaining)
+print("HTTP_REDIS_"+phase.upper()+"_PASS",status,data["id"],limit,remaining,next_limit,next_remaining,flush=True)
