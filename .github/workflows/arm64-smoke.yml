@@ -1,0 +1,36 @@
+name: Native ARM64 smoke
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify native architecture
+        run: |
+          set -euo pipefail
+          uname -m
+          test "$(uname -m)" = aarch64
+          nproc
+          free -h
+          df -h /
+          docker version
+          docker buildx version
+          echo NATIVE_ARM64_RUNNER_PASS
+
+      - name: Verify ARM64 container
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/arm64 alpine:3.22
+          docker image inspect alpine:3.22
+          test "$(docker image inspect alpine:3.22 --format '{{.Architecture}}')" = arm64
+          test "$(docker run --rm --network none alpine:3.22 uname -m)" = aarch64
+          echo ARM64_CONTAINER_RUNTIME_PASS
